@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Pantalla | Slideshow Casino (Imagen COMPLETA)</title>
+<style>
+  html,body{margin:0;height:100%;background:#000}
+  body{font-family:system-ui, Arial, sans-serif;}
+  .stage{position:fixed; inset:0; overflow:hidden; background:#000;}
+  /* Capa de fondo difuminado para rellenar laterales/arriba-abajo sin recortar la imagen principal */
+  .bg{
+    position:absolute; inset:0;
+    background-position:center center; background-repeat:no-repeat; background-size:cover;
+    filter: blur(28px) brightness(0.5);
+    transform: scale(1.1); /* evita bordes del blur */
+  }
+  .layer{position:absolute; inset:0; display:grid; place-items:center; opacity:0; transition:opacity 900ms ease;}
+  .layer.visible{opacity:1;}
+  img.main{
+    max-width:100vw; max-height:100vh;
+    width:auto; height:auto;
+    object-fit:contain; /* clave: mostrar la imagen completa */
+    image-rendering:auto;
+    box-shadow: 0 0 40px rgba(0,0,0,.35);
+  }
+  .hint{position:absolute; left:12px; bottom:12px; color:#bbb; background:rgba(0,0,0,.35);
+       padding:6px 10px; border-radius:10px; font-size:12px; user-select:none}
+  .msg{position:absolute; right:12px; bottom:12px; color:#bbb; background:rgba(0,0,0,.35);
+       padding:6px 10px; border-radius:10px; font-size:12px; user-select:none}
+  .hidden{display:none}
+  @media (prefers-reduced-motion: reduce) { .layer{transition:none} }
+</style>
+</head>
+<body>
+<div class="stage" id="stage">
+  <div class="bg" id="bgA"></div>
+  <div class="layer" id="layerA"><img class="main" id="imgA" alt=""></div>
+
+  <div class="bg" id="bgB" style="opacity:0"></div>
+  <div class="layer" id="layerB"><img class="main" id="imgB" alt=""></div>
+
+  <div class="hint" id="hint">Pulsa F o haz clic para pantalla completa</div>
+  <div class="msg" id="msg">Inicializando…</div>
+</div>
+
+<script>
+const API = new URL('./api.php', window.location.href).toString();
+let SHOW_TIME_MS = 12000;
+const REFRESH_LIST_MS = 60_000;
+(function smartTiming(){
+  const w = screen?.width || innerWidth, h = screen?.height || innerHeight, dpr = devicePixelRatio || 1;
+  if (Math.max(w,h) >= 1920) SHOW_TIME_MS = 15000;
+  if (Math.max(w,h) <= 800 || dpr > 2) SHOW_TIME_MS = 9000;
+})();
+
+const $msg  = document.getElementById('msg');
+const $hint = document.getElementById('hint');
+const $bgA = document.getElementById('bgA');
+const $bgB = document.getElementById('bgB');
+const $layerA = document.getElementById('layerA');
+const $layerB = document.getElementById('layerB');
+const $imgA = document.getElementById('imgA');
+const $imgB = document.getElementById('imgB');
+
+let images = [];
+let idx = -1;
+let useA = true;
+let timer = null;
+
+async function fetchList(){
+  try{
+    const res = await fetch(API + "?action=list", {cache:'no-store'});
+    const data = await res.json();
+    images = Array.isArray(data) ? data : [];
+  }catch(e){ images = []; console.error(e); }
+}
+
+function toAbs(u){
+  try{ return new URL(u, window.location.href).toString(); }catch{ return u; }
+}
+
+function preload(src){
+  return new Promise((resolve, reject) => {
+    const im = new Image();
+    im.onload = () => resolve(im);
+    im.onerror = reject;
+    im.src = src + (src.includes('?') ? '&' : '?') + 'v=' + Date.now();
+  });
+}
+
+async function step(){
+  if (!images.length){
+    $msg.textContent = "Sin imágenes activas. Sube/activa desde /admin.html";
+    await fetchList();
+    clearTimeout(timer);
+    timer = setTimeout(step, 3000);
+    return;
+  }
+  $msg.textContent = "";
+
+  idx = (idx + 1) % images.length;
+  const url = toAbs(images[idx].url);
+  try{
+    const bitmap = await preload(url);
+    const nextLayer = useA ? $layerA : $layerB;
+    const prevLayer = useA ? $layerB : $layerA;
+    const nextImg = useA ? $imgA : $imgB;
+    const nextBg  = useA ? $bgA : $bgB;
+    const prevBg  = useA ? $bgB : $bgA;
+
+    nextImg.src = bitmap.src;
+    nextBg.style.backgroundImage = `url('${bitmap.src}')`;
+
+    // Crossfade
+    nextLayer.classList.add('visible');
+    prevLayer.classList.remove('visible');
+    nextBg.style.opacity = 1;
+    prevBg.style.opacity = 0;
+
+    useA = !useA;
+    clearTimeout(timer);
+    timer = setTimeout(step, SHOW_TIME_MS);
+  }catch(e){
+    console.error('Error cargando', url, e);
+    clearTimeout(timer);
+    timer = setTimeout(step, 1000);
+  }
+}
+
+setInterval(fetchList, REFRESH_LIST_MS);
+
+async function goFullscreen(){
+  const el = document.documentElement;
+  try{
+    if (!document.fullscreenElement){
+      await (el.requestFullscreen?.() || el.webkitRequestFullscreen?.() || el.msRequestFullscreen?.());
+      $hint.classList.add('hidden');
+    }
+  }catch(e){ console.warn(e); }
+}
+document.getElementById('stage').addEventListener('click', goFullscreen);
+window.addEventListener('keydown', (e)=>{ if (e.key.toLowerCase() === 'f') goFullscreen(); });
+
+window.addEventListener('resize', ()=>{
+  // No hace falta recalcular nada; object-fit: contain maneja el ajuste automáticamente.
+});
+
+(async function init(){ await fetchList(); step(); })();
+</script>
+</body>
+</html>

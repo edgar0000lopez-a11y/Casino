@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Admin | Slideshow Casino</title>
+<style>
+  :root { --bg:#0e0e10; --card:#151518; --fg:#eaeaea; --muted:#a8a8a8; --accent:#1f6feb; }
+  * { box-sizing:border-box; }
+  body { margin:0; min-height:100vh; background:var(--bg); color:var(--fg); font-family:system-ui, Arial, sans-serif; }
+  header { padding:18px 20px; border-bottom:1px solid #222; display:flex; justify-content:space-between; align-items:center; }
+  .wrap { max-width:1100px; margin:0 auto; padding:20px; }
+  .card { background:var(--card); border:1px solid #26262a; border-radius:14px; padding:16px; margin-bottom:18px; }
+  .grid { display:grid; gap:14px; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+  .item { background:#0f0f12; border:1px solid #26262a; border-radius:12px; overflow:hidden; display:flex; flex-direction:column; }
+  .item img { width:100%; height:150px; object-fit:cover; }
+  .row { display:flex; gap:8px; padding:10px; flex-wrap:wrap; }
+  input, button, select { padding:10px 12px; border-radius:10px; border:1px solid #303036; background:#101014; color:#fff; }
+  button { background:var(--accent); border:0; cursor:pointer; font-weight:700; }
+  .muted { color:var(--muted); font-size:.9rem; }
+  .danger { background:#d12d2d !important; }
+  .ok { color:#89ffa1; }
+  .err { color:#ff9999; }
+  .status { font-size:.92rem; margin-top:6px; }
+  .small { font-size:.86rem; }
+  code { background:#111; padding:2px 6px; border-radius:6px; }
+</style>
+</head>
+<body>
+<header>
+  <strong>Panel de imágenes</strong>
+  <span class="muted small">Clave en <code>api.php</code> → <code>$ADMIN_KEY</code></span>
+</header>
+
+<div class="wrap">
+  <div class="card">
+    <h3>Diagnóstico rápido</h3>
+    <div class="status" id="diag">Probando API…</div>
+    <div class="small muted">Si aparece error 500 o HTML en vez de JSON, revisa <code>php_error.log</code> y verifica que la extensión GD esté activa.</div>
+  </div>
+
+  <div class="card">
+    <h3>Subir imagen</h3>
+    <div class="row">
+      <input id="pass" type="password" placeholder="Clave de admin" style="flex:1 1 160px" />
+      <input id="title" type="text" placeholder="Título (opcional)" style="flex:2 1 240px" />
+      <input id="file" type="file" accept="image/*" style="flex:2 1 240px" />
+      <button id="upload">Subir</button>
+    </div>
+    <div id="upStatus" class="status"></div>
+  </div>
+
+  <div class="card">
+    <h3>Lista de imágenes</h3>
+    <div id="list" class="grid"></div>
+  </div>
+</div>
+
+<script>
+const API = new URL('./api.php', window.location.href).toString();
+
+function setDiag(text, ok=false){
+  const el = document.getElementById('diag');
+  el.textContent = text;
+  el.className = "status " + (ok ? "ok" : "err");
+}
+
+async function diag(){
+  try{
+    const r = await fetch(API + "?action=admin_list", {cache:'no-store'});
+    const t = await r.text();
+    try{
+      const j = JSON.parse(t);
+      setDiag("API OK. " + j.length + " elemento(s) en BD.", true);
+    }catch(e){
+      setDiag("La API no devolvió JSON. Respuesta: " + t.substring(0, 160) + "…");
+    }
+  }catch(e){
+    setDiag("No se pudo conectar a la API: " + e.message);
+  }
+}
+
+async function fetchList(){
+  try{
+    const res = await fetch(API + "?action=admin_list", {cache:'no-store'});
+    const items = await res.json();
+    const cont = document.getElementById('list');
+    cont.innerHTML = "";
+    if (!Array.isArray(items) || items.length === 0){
+      const empty = document.createElement('div');
+      empty.className = "muted small";
+      empty.textContent = "No hay imágenes aún.";
+      cont.appendChild(empty);
+      return;
+    }
+    items.forEach(it => {
+      const el = document.createElement('div'); el.className="item";
+      const imgUrl = new URL(it.url, window.location.href).toString();
+      el.innerHTML = `
+        <img src="${imgUrl}?v=${Date.now()}" alt="">
+        <div style="padding:10px; display:flex; justify-content:space-between; align-items:center;">
+          <div>
+            <div style="font-weight:700">${(it.title||'(sin título)').replace(/</g,'&lt;')}</div>
+            <div class="muted small">ID ${it.id} · Orden ${it.order_index} · ${it.active ? 'Activo' : 'Oculto'}</div>
+          </div>
+        </div>
+        <div class="row">
+          <button data-act="up" data-id="${it.id}">↑</button>
+          <button data-act="down" data-id="${it.id}">↓</button>
+          <button data-act="toggle" data-id="${it.id}">${it.active ? 'Ocultar' : 'Activar'}</button>
+          <button class="danger" data-act="delete" data-id="${it.id}">Eliminar</button>
+        </div>`;
+      cont.appendChild(el);
+    });
+    cont.onclick = async (e) => {
+      const act = e.target.getAttribute('data-act'); if (!act) return;
+      const id = e.target.getAttribute('data-id');
+      const pass = document.getElementById('pass').value.trim();
+      const body = new FormData();
+      body.append('password', pass);
+      body.append('id', id);
+      body.append('action', act);
+      try{
+        const res = await fetch(API, { method: 'POST', body });
+        const j = await res.json();
+        if (!j.ok) alert(j.error || 'Error');
+      }catch(err){
+        alert('Error de red o JSON: ' + err.message);
+      }
+      fetchList();
+    };
+  }catch(e){
+    console.error(e);
+    document.getElementById('list').innerHTML = '<div class="muted small">Error cargando lista</div>';
+  }
+}
+
+document.getElementById('upload').onclick = async () => {
+  const pass = document.getElementById('pass').value.trim();
+  const f = document.getElementById('file').files[0];
+  const title = document.getElementById('title').value.trim();
+  const st = document.getElementById('upStatus');
+  if (!pass || !f){ st.textContent = "Falta clave o archivo."; st.className="status err"; return; }
+
+  const body = new FormData();
+  body.append('password', pass);
+  body.append('action', 'upload');
+  body.append('title', title);
+  body.append('image', f);
+
+  st.textContent = "Subiendo…"; st.className = "status";
+
+  try{
+    const res = await fetch(API, { method:'POST', body });
+    const txt = await res.text();
+    let j;
+    try{ j = JSON.parse(txt); }catch{ j = { ok:false, error:"Respuesta no JSON: " + txt.substring(0,160) + "…" }; }
+    if (j.ok){ st.textContent = "✅ Listo"; st.className="status ok"; document.getElementById('file').value = ""; fetchList(); }
+    else { st.textContent = "❌ " + (j.error || 'Error'); st.className="status err"; }
+  }catch(e){
+    st.textContent = "❌ Error de red: " + e.message; st.className="status err";
+  }
+};
+
+diag();
+fetchList();
+</script>
+</body>
+</html>
